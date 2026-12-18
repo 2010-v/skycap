@@ -34,7 +34,7 @@ remote = [
 skycap = "skycap.cli:main"
 
 [project.urls]
-Repository = "https://github.com/NovaSky-AI/SkyRL"
+Repository = "https://github.com/L1aoXingyu/skycap"
 
 [dependency-groups]
 dev = [
