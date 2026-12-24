@@ -96,10 +96,16 @@ class MatchKey:
     def fields(self, message: Mapping[str, Any]) -> dict[str, Any]:
         """The fields of ``message`` that count, with empty values dropped."""
         fields = canonical_message(rendered_fields(message) if self.rendered_only else message)
-        # vLLM and clients may spell the same assistant reasoning differently on replay.
-        if not self.rendered_only and fields.get("role") == "assistant" and "reasoning" in fields:
-            if fields.setdefault("reasoning_content", fields["reasoning"]) == fields["reasoning"]:
-                del fields["reasoning"]
+        # Clients may rename reasoning or omit whitespace-only thoughts on replay.
+        if not self.rendered_only and fields.get("role") == "assistant":
+            thought = fields.get("reasoning_content", fields.get("reasoning"))
+            # Leave conflicting aliases untouched.
+            if isinstance(thought, str) and fields.get("reasoning", thought) == thought:
+                fields.pop("reasoning", None)
+                if thought.strip():
+                    fields["reasoning_content"] = thought
+                else:
+                    fields.pop("reasoning_content", None)
         if not self.rendered_only and env_vars.SKYCAP_MATCH_JSON_ARGUMENTS and isinstance(fields.get("tool_calls"), list):
             fields["tool_calls"] = [_match_call(call) for call in fields["tool_calls"]]
         return fields
