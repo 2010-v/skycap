@@ -40,7 +40,7 @@ one, or a new one. A shadowed model sample never continues (see
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -239,6 +239,7 @@ class MessageGraph:
         tools: Sequence[Mapping[str, Any]] | None,
         model: str | None,
         call: CallInfo,
+        render: Callable[[Sequence[Mapping[str, Any]]], str] | None = None,
     ) -> TextTurn:
         """Place one successful text-mode call.
 
@@ -255,7 +256,14 @@ class MessageGraph:
             self.tools.setdefault(tools_key, [dict(tool) for tool in tools])
         call.tools = tools_key or None
         key = hashing.MatchKey.text(tools_key, model)
-        matches = [key(message) for message in messages]
+
+        def match_key(index, message):
+            if render is None or message.get("role") != "assistant":
+                return key(message)
+            text = render([*messages[:index], message])
+            return hashing.digest(["rendered-assistant", tools_key, model, text])
+
+        matches = [match_key(i, message) for i, message in enumerate(messages)]
         matched = self.match(matches)
         parent = matched[-1] if matched else None
         created: list[int] = []
@@ -272,14 +280,14 @@ class MessageGraph:
             if new:
                 created.append(node.id)
             parent = node.id
-        output_match = key(output)
+        output_match = match_key(len(messages), output)
         reply, new = self.add(
             parent,
             role=output.get("role"),
             author="model",
             message=output,
             match_hash=output_match,
-            delta_hash=hashing.model_delta_hash(output_match, call.sampling),
+            delta_hash=hashing.model_delta_hash(key(output) if render else output_match, call.sampling),
             created_at=call.t_end,
         )
         reply.calls.append(call)

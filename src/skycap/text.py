@@ -16,7 +16,7 @@ import aiohttp
 import orjson
 from aiohttp import web
 
-from skycap import retry
+from skycap import env_vars, retry
 from skycap.dialects.base import CallRequest, Dialect, Reply, error_body
 from skycap.graph import CallInfo
 from skycap.trajectory import Failure, Trajectory
@@ -153,7 +153,17 @@ def commit(trajectory: Trajectory, chat: CallRequest, reply: Reply, started: flo
         finish_reason=reply.finish_reason,
         dialect=chat.dialect.value,
     )
-    trajectory.graph.commit_text(chat.messages, reply.message, tools=chat.tools, model=chat.model, call=call)
+    render = None
+    if env_vars.SKYCAP_RENDER_MODEL and call.dialect == "openai_chat":
+        from functools import partial
+
+        from skycap.render_match import renderer
+
+        thinking = (chat.body.get("chat_template_kwargs") or {}).get("enable_thinking", True)
+        render = partial(renderer(env_vars.SKYCAP_RENDER_MODEL), tools=chat.tools, enable_thinking=thinking)
+    trajectory.graph.commit_text(
+        chat.messages, reply.message, tools=chat.tools, model=chat.model, call=call, render=render
+    )
     return True
 
 

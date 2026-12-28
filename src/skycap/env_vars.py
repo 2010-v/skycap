@@ -6,8 +6,8 @@ All environment variables used by skycap should be defined here for discoverabil
 
 import os
 
-SKYCAP_MATCH_JSON_ARGUMENTS = os.environ.get("SKYCAP_MATCH_JSON_ARGUMENTS") == "1"
-"""Set to 1 to match equivalent JSON tool arguments in text mode without rewriting captured messages."""
+SKYCAP_RENDER_MODEL = os.environ.get("SKYCAP_RENDER_MODEL")
+"""Local vLLM template for assistant replay matching in OpenAI chat text mode."""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Service Timeouts
