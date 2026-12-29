@@ -9,6 +9,7 @@ reply recorded.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -19,6 +20,7 @@ from aiohttp import web
 from skycap import env_vars, retry
 from skycap.dialects.base import CallRequest, Dialect, Reply, error_body
 from skycap.graph import CallInfo
+from skycap.render_match import replay_keys
 from skycap.trajectory import Failure, Trajectory
 
 _HOP_HEADERS = {"authorization", "host", "content-length", "transfer-encoding", "connection"}
@@ -28,6 +30,7 @@ class TextBackend:
     def __init__(self, upstream_url: str, *, api_key: str | None = None) -> None:
         self.upstream_url = upstream_url.rstrip("/")
         self.api_key = api_key
+        self._locks: dict[str, asyncio.Lock] = {}
         self._session: aiohttp.ClientSession | None = None
 
     def describe(self) -> dict[str, Any]:
@@ -44,7 +47,7 @@ class TextBackend:
             await self._session.close()
 
     async def release(self, trajectory: Trajectory) -> None:
-        """Nothing is held upstream per trajectory in text mode."""
+        self._locks.pop(trajectory.id, None)
 
     async def finalize(self, trajectory: Trajectory) -> None:
         """Text mode records no tokens, so there is nothing to add before writing."""
@@ -85,7 +88,7 @@ class TextBackend:
                 except ValueError as error:
                     _fail(trajectory, up.status, f"unreadable reply: {error}")
                     return response
-                return retry.committed(response) if commit(trajectory, chat, reply, started) else response
+                return retry.committed(response) if await self._commit(trajectory, chat, reply, started) else response
         except aiohttp.ClientError as error:
             _fail(trajectory, None, f"upstream: {error}")
             return web.Response(
@@ -131,7 +134,7 @@ class TextBackend:
             held.append(rest)
         try:
             reply = assembler.reply()
-            commit(trajectory, chat, reply, started)
+            await self._commit(trajectory, chat, reply, started)
         except ValueError as error:
             _fail(trajectory, up.status, f"unreadable stream: {error}")
         for event in held:
@@ -139,8 +142,22 @@ class TextBackend:
         await response.write_eof()
         return response
 
+    async def _commit(self, trajectory: Trajectory, chat: CallRequest, reply: Reply, started: float) -> bool:
+        model_path = env_vars.SKYCAP_RENDER_MODEL
+        if not model_path:
+            return commit(trajectory, chat, reply, started)
 
-def commit(trajectory: Trajectory, chat: CallRequest, reply: Reply, started: float) -> bool:
+        # A render can yield. Serialize only matching and commit, never upstream requests.
+        async with self._locks.setdefault(trajectory.id, asyncio.Lock()):
+            if not trajectory.is_open:
+                return False
+            matches = await replay_keys(trajectory.graph, chat, model_path)
+            return commit(trajectory, chat, reply, started, matches)
+
+
+def commit(
+    trajectory: Trajectory, chat: CallRequest, reply: Reply, started: float, matches: list[str] | None = None
+) -> bool:
     """Record one successful call, unless the trajectory was sealed meanwhile. Returns whether it did."""
     if not trajectory.is_open:
         return False
@@ -153,16 +170,8 @@ def commit(trajectory: Trajectory, chat: CallRequest, reply: Reply, started: flo
         finish_reason=reply.finish_reason,
         dialect=chat.dialect.value,
     )
-    render = None
-    if env_vars.SKYCAP_RENDER_MODEL and call.dialect == "openai_chat":
-        from functools import partial
-
-        from skycap.render_match import renderer
-
-        thinking = (chat.body.get("chat_template_kwargs") or {}).get("enable_thinking", True)
-        render = partial(renderer(env_vars.SKYCAP_RENDER_MODEL), tools=chat.tools, enable_thinking=thinking)
     trajectory.graph.commit_text(
-        chat.messages, reply.message, tools=chat.tools, model=chat.model, call=call, render=render
+        chat.messages, reply.message, tools=chat.tools, model=chat.model, call=call, matches=matches
     )
     return True
 

@@ -7,7 +7,7 @@ All environment variables used by skycap should be defined here for discoverabil
 import os
 
 SKYCAP_RENDER_MODEL = os.environ.get("SKYCAP_RENDER_MODEL")
-"""Local vLLM template for assistant replay matching in OpenAI chat text mode."""
+"""Local vLLM template for assistant replay matching in text mode (Chat Completions and Responses)."""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Service Timeouts
