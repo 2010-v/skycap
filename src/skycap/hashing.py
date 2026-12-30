@@ -205,14 +205,10 @@ def normalize_tool_call(call: Any) -> Any:
 
 
 def collapse_reasoning_aliases(fields: dict[str, Any]) -> None:
-    """Collapse empty or non-conflicting assistant reasoning field names onto ``reasoning_content`` in place.
-
-    Leaves non-empty whitespace (e.g. ``"\\n"``), non-string values, and conflicting twin
-    fields untouched so distinct payloads never collide.
-    """
     for name in REASONING_FIELDS:
-        if fields.get(name) == "":
-            fields.pop(name, None)
+        value = fields.get(name)
+        if isinstance(value, str) and not value.strip():
+            fields.pop(name)
     present = [name for name in REASONING_FIELDS if name in fields]
     if not present:
         return

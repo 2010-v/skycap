@@ -509,8 +509,8 @@ def test_text_mode_fallback_uses_digest_not_python_equality_for_other_fields() -
             assistant("ok", reasoning="A"),
             1,
         ),
-        # Whitespace-only reasoning must NOT be silently dropped on replay.
-        (assistant("ok", reasoning_content="\n"), assistant("ok"), 1),
+        # Whitespace-only reasoning also matches when omitted on replay.
+        (assistant("ok", reasoning_content="\n"), assistant("ok"), 2),
         # Empty string reasoning vs omitted matches on fallback.
         (assistant("ok", reasoning=""), assistant("ok"), 2),
         # Empty content alongside tool calls matches absent content, unlike plain empty content.
@@ -525,6 +525,27 @@ def test_text_mode_reasoning_and_tool_empty_content_fallback(
     turn = h.call([user("q"), replayed, user("next")], assistant("done"))
 
     assert turn.matched == expected_matched
+    _assert_all_match_hashes_valid(h.graph)
+
+
+@pytest.mark.parametrize(
+    "thought, replay",
+    [
+        pytest.param("\n", {}, id="omitted"),
+        pytest.param("\n\n", {"reasoning": ""}, id="empty-string"),
+        pytest.param(" \r\n\t", {"reasoning": "\n"}, id="single-newline"),
+    ],
+)
+def test_text_mode_whitespace_only_reasoning_on_tool_calls_does_not_fork(thought: str, replay: dict) -> None:
+    h = Harness()
+    args = '{"x":1}'
+    first = h.call([user("q")], _tool_reply(args, reasoning=thought))
+    result = {"role": "tool", "tool_call_id": "1", "content": "42"}
+    turn = h.call([user("q"), _tool_reply(args, **replay), result], assistant("done"))
+
+    assert turn.matched == 2
+    assert h.graph.paths() == [[0, 1, 2, 3]]
+    assert h.graph.nodes[first.output].message["reasoning"] == thought
     _assert_all_match_hashes_valid(h.graph)
 
 
