@@ -9,7 +9,6 @@ reply recorded.
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Any
 
@@ -20,21 +19,28 @@ from aiohttp import web
 from skycap import env_vars, retry
 from skycap.dialects.base import CallRequest, Dialect, Reply, error_body
 from skycap.graph import CallInfo
-from skycap.render_match import replay_keys
 from skycap.trajectory import Failure, Trajectory
 
 _HOP_HEADERS = {"authorization", "host", "content-length", "transfer-encoding", "connection"}
 
 
 class TextBackend:
-    def __init__(self, upstream_url: str, *, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        upstream_url: str,
+        *,
+        api_key: str | None = None,
+        match_json_arguments: bool | None = None,
+    ) -> None:
         self.upstream_url = upstream_url.rstrip("/")
         self.api_key = api_key
-        self._locks: dict[str, asyncio.Lock] = {}
+        self.match_json_arguments = (
+            env_vars.SKYCAP_MATCH_JSON_ARGUMENTS if match_json_arguments is None else match_json_arguments
+        )
         self._session: aiohttp.ClientSession | None = None
 
     def describe(self) -> dict[str, Any]:
-        return {"mode": "text"}
+        return {"mode": "text", "match_json_arguments": self.match_json_arguments}
 
     async def start(self) -> None:
         self._session = aiohttp.ClientSession(
@@ -47,7 +53,7 @@ class TextBackend:
             await self._session.close()
 
     async def release(self, trajectory: Trajectory) -> None:
-        self._locks.pop(trajectory.id, None)
+        """Nothing is held upstream per trajectory in text mode."""
 
     async def finalize(self, trajectory: Trajectory) -> None:
         """Text mode records no tokens, so there is nothing to add before writing."""
@@ -88,7 +94,8 @@ class TextBackend:
                 except ValueError as error:
                     _fail(trajectory, up.status, f"unreadable reply: {error}")
                     return response
-                return retry.committed(response) if await self._commit(trajectory, chat, reply, started) else response
+                committed = commit(trajectory, chat, reply, started, match_json_arguments=self.match_json_arguments)
+                return retry.committed(response) if committed else response
         except aiohttp.ClientError as error:
             _fail(trajectory, None, f"upstream: {error}")
             return web.Response(
@@ -134,7 +141,7 @@ class TextBackend:
             held.append(rest)
         try:
             reply = assembler.reply()
-            await self._commit(trajectory, chat, reply, started)
+            commit(trajectory, chat, reply, started, match_json_arguments=self.match_json_arguments)
         except ValueError as error:
             _fail(trajectory, up.status, f"unreadable stream: {error}")
         for event in held:
@@ -142,21 +149,14 @@ class TextBackend:
         await response.write_eof()
         return response
 
-    async def _commit(self, trajectory: Trajectory, chat: CallRequest, reply: Reply, started: float) -> bool:
-        model_path = env_vars.SKYCAP_RENDER_MODEL
-        if not model_path:
-            return commit(trajectory, chat, reply, started)
-
-        # A render can yield. Serialize only matching and commit, never upstream requests.
-        async with self._locks.setdefault(trajectory.id, asyncio.Lock()):
-            if not trajectory.is_open:
-                return False
-            matches = await replay_keys(trajectory.graph, chat, model_path)
-            return commit(trajectory, chat, reply, started, matches)
-
 
 def commit(
-    trajectory: Trajectory, chat: CallRequest, reply: Reply, started: float, matches: list[str] | None = None
+    trajectory: Trajectory,
+    chat: CallRequest,
+    reply: Reply,
+    started: float,
+    *,
+    match_json_arguments: bool = True,
 ) -> bool:
     """Record one successful call, unless the trajectory was sealed meanwhile. Returns whether it did."""
     if not trajectory.is_open:
@@ -171,7 +171,12 @@ def commit(
         dialect=chat.dialect.value,
     )
     trajectory.graph.commit_text(
-        chat.messages, reply.message, tools=chat.tools, model=chat.model, call=call, matches=matches
+        chat.messages,
+        reply.message,
+        tools=chat.tools,
+        model=chat.model,
+        call=call,
+        match_json_arguments=match_json_arguments,
     )
     return True
 

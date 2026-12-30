@@ -6,8 +6,26 @@ All environment variables used by skycap should be defined here for discoverabil
 
 import os
 
-SKYCAP_RENDER_MODEL = os.environ.get("SKYCAP_RENDER_MODEL")
-"""Local vLLM template for assistant replay matching in text mode (Chat Completions and Responses)."""
+
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off", "")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Text Mode Replay Matching
+# ─────────────────────────────────────────────────────────────────────────────
+
+SKYCAP_MATCH_JSON_ARGUMENTS = _bool_env("SKYCAP_MATCH_JSON_ARGUMENTS", True)
+"""
+Whether text mode falls back to order-preserving JSON equivalence on tool-call arguments
+when an exact hash match misses (without altering stored messages or primary hashes).
+
+Default: enabled (``True``). Set ``SKYCAP_MATCH_JSON_ARGUMENTS=0`` or pass
+``--no-match-json-arguments`` to require raw argument string equality in text mode.
+"""
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Service Timeouts
